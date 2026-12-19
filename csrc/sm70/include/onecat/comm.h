@@ -38,6 +38,9 @@ void onecat_comm_destroy(OnecatComm comm);
 int32_t onecat_comm_rank(OnecatComm comm);
 int32_t onecat_comm_world_size(OnecatComm comm);
 bool onecat_comm_has_nvlink_p2p(OnecatComm comm);
+// True for LOCAL_P2P comms with peer-writable VRAM staging (NVLink full mesh
+// or the PCIe P2P tier). Does not imply native peer atomics.
+bool onecat_comm_has_device_p2p(OnecatComm comm);
 
 // High-speed NVLink P2P / NCCL AllReduce (sum) in FP16 or FP32.
 OnecatStatus onecat_comm_all_reduce(OnecatComm comm, const void* send_buf,

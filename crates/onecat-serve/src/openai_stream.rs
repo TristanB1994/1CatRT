@@ -599,3 +599,7 @@ pub(crate) fn stream_chat_sse(
 #[cfg(test)]
 #[path = "openai_stream_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "openai_stream_created_tests.rs"]
+mod created_tests;

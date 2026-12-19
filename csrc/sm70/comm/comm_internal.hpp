@@ -116,6 +116,10 @@ struct OnecatCommImpl {
   int32_t world_size = 1;
   int32_t device_id = 0;
   bool has_nvlink_p2p = false;
+  // Peer-writable VRAM staging (NVLink full mesh OR the PCIe P2P tier): every
+  // sentinel-push / tagged-LL path that needs only remote posted stores +
+  // local polling + own-VRAM atomics. Does NOT imply native peer atomics.
+  bool has_device_p2p = false;
 
   // Owned for LOCAL_P2P backend (shared across all ranks in the group).
   std::shared_ptr<onecat::comm::P2PGroup> p2p_group;

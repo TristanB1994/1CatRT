@@ -933,6 +933,12 @@ impl Comm {
         unsafe { ffi::onecat_comm_has_nvlink_p2p(self.raw) }
     }
 
+    /// Peer-writable VRAM staging (NVLink full mesh or PCIe P2P tier); no native peer atomics implied.
+    #[inline]
+    pub fn has_device_p2p(&self) -> bool {
+        unsafe { ffi::onecat_comm_has_device_p2p(self.raw) }
+    }
+
     /// # Safety
     /// `send_buf` and `recv_buf` must point to valid device buffers of `count` elements of `dtype`.
     pub unsafe fn all_reduce(

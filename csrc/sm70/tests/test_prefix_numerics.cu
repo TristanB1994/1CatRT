@@ -120,8 +120,8 @@ bool test_comm_sp_vs_1stage_world(int32_t world) {
     EXPECT_OK(onecat_stream_create(sess[r], 0, &streams[r]));
   }
   EXPECT_OK(onecat_comm_create_local_p2p(sess, world, comms));
-  if (!onecat_comm_has_nvlink_p2p(comms[0])) {
-    std::printf("  [SKIP] Comm TP%d h5120_SP vs 1stage_push (NVLink P2P unavailable)\n",
+  if (!onecat_comm_has_device_p2p(comms[0])) {
+    std::printf("  [SKIP] Comm TP%d h5120_SP vs 1stage_push (device P2P unavailable)\n",
                 world);
     for (int r = 0; r < world; ++r) {
       onecat_comm_destroy(comms[r]);

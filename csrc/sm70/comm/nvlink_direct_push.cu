@@ -485,8 +485,12 @@ OnecatStatus onecat_comm_get_direct_push_mailbox(
   *out_rank = comm->rank;
   *out_max_elems = 0;
 
+  // DirectPush needs peer-writable VRAM mailboxes (remote volatile stores +
+  // local sentinel polling + own-VRAM push_done_counter atomics only), so the
+  // PCIe P2P tier qualifies; host-mapped staging does not.
   if (comm->backend != onecat::comm::CommBackend::LOCAL_P2P ||
-      !comm->p2p_group || !comm->p2p_group->all_p2p ||
+      !comm->p2p_group ||
+      !(comm->p2p_group->all_p2p || comm->p2p_group->pcie_p2p) ||
       (comm->world_size != 2 && comm->world_size != 4)) {
     return ONECAT_ERR_UNSUPPORTED;
   }
@@ -534,7 +538,7 @@ OnecatStatus onecat_comm_1stage_push_rms_norm_fp16(
   }
   if (comm->backend != onecat::comm::CommBackend::LOCAL_P2P ||
       !comm->p2p_group ||
-      !(recv_only ? comm->p2p_group->all_p2p
+      !(recv_only ? (comm->p2p_group->all_p2p || comm->p2p_group->pcie_p2p)
                   : comm->p2p_group->has_device_comm())) {
     onecat::detail::set_last_error(
         "onecat_comm_1stage_push_rms_norm_fp16: requires local device comm");
@@ -631,7 +635,7 @@ OnecatStatus onecat_comm_1stage_push_rms_norm_fp16_overwrite_res(
   }
   if (comm->backend != onecat::comm::CommBackend::LOCAL_P2P ||
       !comm->p2p_group ||
-      !(recv_only ? comm->p2p_group->all_p2p
+      !(recv_only ? (comm->p2p_group->all_p2p || comm->p2p_group->pcie_p2p)
                   : comm->p2p_group->has_device_comm())) {
     return ONECAT_ERR_UNSUPPORTED;
   }

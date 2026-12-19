@@ -1148,8 +1148,9 @@ OnecatStatus onecat_comm_create_local_p2p(const OnecatSession* sessions,
   // guarantee — so staging buffers can live in per-rank VRAM with raw peer
   // pointers instead of pinned host RAM. Verified on V100S-PCIE PIX silicon:
   // release/acquire flags and peer staging both work, ~1.8x the host-mapped
-  // staging bandwidth. The LL ring / DirectPush fast paths stay NVLink-only
-  // (they check all_p2p directly).
+  // staging bandwidth. DirectPush mailboxes are enabled on this tier (remote
+  // posted stores + local sentinel polling only); the TP4 LL ring and the
+  // generic 80-CTA LL AR/AG kernels still check all_p2p directly.
   bool pcie_p2p = false;
   if (!all_p2p && !onecat::detail::is_nvlink_disabled_by_env()) {
     pcie_p2p = true;
@@ -1224,7 +1225,7 @@ OnecatStatus onecat_comm_create_local_p2p(const OnecatSession* sessions,
         stderr,
         "[1cat-comm] TP=%d using SM70 PCIe P2P comm: peer-VRAM staging + "
         "system-scope release/acquire flags (CUDA Graphs supported; native "
-        "peer atomics not advertised, LL ring/DirectPush stay NVLink-only)\n",
+        "peer atomics not advertised; DirectPush on, LL ring NVLink-only)\n",
         world_size);
   }
   group->all_p2p = all_p2p;
@@ -1427,13 +1428,15 @@ OnecatStatus onecat_comm_create_local_p2p(const OnecatSession* sessions,
     impl->world_size = world_size;
     impl->device_id = dev_ids[r];
     impl->has_nvlink_p2p = all_p2p;
+    impl->has_device_p2p = all_p2p || pcie_p2p;
     impl->p2p_group = group;
     handles.push_back(std::move(impl));
   }
 
-  // Note: in pcie_p2p mode has_nvlink_p2p stays false, so LL-ring and
-  // DirectPush callers keep treating the comm as PCIe-class (correct: those
-  // paths require the native-atomic guarantee this tier lacks).
+  // Note: in pcie_p2p mode has_nvlink_p2p stays false (TP4 LL ring keeps its
+  // NVLink gate), while has_device_p2p is true: DirectPush mailboxes and
+  // in-graph top1x/argmax only need remote posted stores + local polling +
+  // own-VRAM atomics, which this tier provides.
 
   for (int32_t r = 0; r < world_size; ++r) {
     out_comms[r] = handles[static_cast<size_t>(r)].release();

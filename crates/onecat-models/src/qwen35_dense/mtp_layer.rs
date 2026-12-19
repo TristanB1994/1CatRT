@@ -375,7 +375,7 @@ impl Qwen35ExecView<'_> {
                     DeviceMutPtr::null()
                 };
                 let mut ran_overwrite = false;
-                if (sh.tp_size == 2 || sh.tp_size == 4) && c.has_nvlink_p2p() {
+                if (sh.tp_size == 2 || sh.tp_size == 4) && c.has_device_p2p() {
                     match ops_comm::push_1stage_rms_norm_fp16_overwrite_res(
                         c,
                         &OnecatCommRmsNormDesc {
@@ -427,7 +427,7 @@ impl Qwen35ExecView<'_> {
                     && (h & 7) == 0
                     && h <= 8192
                     && (ptr_bits & 15) == 0
-                    && c.has_nvlink_p2p();
+                    && c.has_device_p2p();
                 if can_prefill_sp {
                     fc_w.forward(
                         sess,
