@@ -1140,8 +1140,62 @@ OnecatStatus onecat_comm_create_local_p2p(const OnecatSession* sessions,
     all_p2p = false;
   }
 
+  // PCIe P2P tier: peer access is available for every pair (can_access == 1)
+  // but native peer atomics are not advertised (e.g. V100S-PCIE behind a
+  // shared PCIe switch, cudaDevP2PAttrNativeAtomicSupported == 0). All comm
+  // kernels on this tier use system-scope release/acquire store/load flags
+  // and own-VRAM atomics only — neither requires the native-atomic P2P
+  // guarantee — so staging buffers can live in per-rank VRAM with raw peer
+  // pointers instead of pinned host RAM. Verified on V100S-PCIE PIX silicon:
+  // release/acquire flags and peer staging both work, ~1.8x the host-mapped
+  // staging bandwidth. The LL ring / DirectPush fast paths stay NVLink-only
+  // (they check all_p2p directly).
+  bool pcie_p2p = false;
+  if (!all_p2p && !onecat::detail::is_nvlink_disabled_by_env()) {
+    pcie_p2p = true;
+    for (int32_t i = 0; i < world_size && pcie_p2p; ++i) {
+      for (int32_t j = 0; j < world_size; ++j) {
+        if (i == j) {
+          continue;
+        }
+        int can_access = 0;
+        if (cudaDeviceCanAccessPeer(&can_access, dev_ids[i], dev_ids[j]) !=
+                cudaSuccess ||
+            can_access == 0) {
+          (void)cudaGetLastError();
+          pcie_p2p = false;
+          break;
+        }
+      }
+    }
+    if (pcie_p2p) {
+      for (int32_t i = 0; i < world_size && pcie_p2p; ++i) {
+        onecat::detail::ScopedDevice sd(dev_ids[i]);
+        ONECAT_CUDA_CHECK(sd.err);
+        for (int32_t j = 0; j < world_size; ++j) {
+          if (i == j) {
+            continue;
+          }
+          cudaError_t perr = cudaDeviceEnablePeerAccess(dev_ids[j], 0);
+          if (perr == cudaErrorPeerAccessAlreadyEnabled) {
+            (void)cudaGetLastError();
+          } else if (perr != cudaSuccess) {
+            // Typically cudaErrorMemoryAllocation when peer page tables do
+            // not fit free VRAM; downgrade to host-mapped cleanly.
+            (void)cudaGetLastError();
+            pcie_p2p = false;
+            break;
+          }
+        }
+      }
+    }
+    if (pcie_p2p && !onecat::comm::verify_full_mesh_p2p_silicon(dev_ids, world_size)) {
+      pcie_p2p = false;
+    }
+  }
+
   bool host_mapped = false;
-  if (!all_p2p) {
+  if (!all_p2p && !pcie_p2p) {
     bool all_can_map = true;
     for (int32_t r = 0; r < world_size; ++r) {
       int can_map = 0;
@@ -1165,7 +1219,16 @@ OnecatStatus onecat_comm_create_local_p2p(const OnecatSession* sessions,
               : "not detected");
     }
   }
+  if (pcie_p2p) {
+    std::fprintf(
+        stderr,
+        "[1cat-comm] TP=%d using SM70 PCIe P2P comm: peer-VRAM staging + "
+        "system-scope release/acquire flags (CUDA Graphs supported; native "
+        "peer atomics not advertised, LL ring/DirectPush stay NVLink-only)\n",
+        world_size);
+  }
   group->all_p2p = all_p2p;
+  group->pcie_p2p = pcie_p2p;
   group->host_mapped = host_mapped;
 
   // Allocate per-rank staging buffers, sentinel-push buffers, device barrier
@@ -1367,6 +1430,10 @@ OnecatStatus onecat_comm_create_local_p2p(const OnecatSession* sessions,
     impl->p2p_group = group;
     handles.push_back(std::move(impl));
   }
+
+  // Note: in pcie_p2p mode has_nvlink_p2p stays false, so LL-ring and
+  // DirectPush callers keep treating the comm as PCIe-class (correct: those
+  // paths require the native-atomic guarantee this tier lacks).
 
   for (int32_t r = 0; r < world_size; ++r) {
     out_comms[r] = handles[static_cast<size_t>(r)].release();
